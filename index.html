@@ -4116,6 +4116,7 @@ async function loadHotVolStocks(forceRefresh){
           todayCrossMA20:todayCrossMA20Entry,
           osc:macdDisplayEntry.hist,
           oscPrev:macdDisplayEntry.prev_hist,
+          signalOscRising:macdPositiveEntry,
           tripleSignal:tripleSignalEntry
         };
 
@@ -4572,12 +4573,20 @@ async function saveClosingSnapshot(){
   const snapshotPassed   = passedList.map(s=>({
     code:s.code, name:s.name, price:s.price, chgPct:s.chgPct,
     todayVol:s.todayVol, volRatio:s.volRatio, avgPrice:s.avgPrice||null,
-    vcpInfo:s.vcpInfo||null, priceTier:s.priceTier||null
+    vcpInfo:s.vcpInfo||null, priceTier:s.priceTier||null,
+    tripleSignal:s.tripleSignal??null, wkKDLabel:s.wkKDLabel??null,
+    wkKDCrossDay:s.wkKDCrossDay??null, maCrossLabel:s.maCrossLabel??null,
+    maPrepare:s.maPrepare??null, osc:s.osc??null, oscPrev:s.oscPrev??null,
+    signalOscRising:s.signalOscRising??null
   }));
   const snapshotFiltered = filteredList.map(s=>({
     code:s.code, name:s.name, price:s.price, chgPct:s.chgPct,
     todayVol:s.todayVol, volRatio:s.volRatio, avgPrice:s.avgPrice||null,
-    ma20:s.ma20||null, reasons:s.reasons||[]
+    ma20:s.ma20||null, reasons:s.reasons||[],
+    tripleSignal:s.tripleSignal??null, wkKDLabel:s.wkKDLabel??null,
+    wkKDCrossDay:s.wkKDCrossDay??null, maCrossLabel:s.maCrossLabel??null,
+    maPrepare:s.maPrepare??null, osc:s.osc??null, oscPrev:s.oscPrev??null,
+    signalOscRising:s.signalOscRising??null
   }));
 
   archive[saveDate] = {
@@ -4606,7 +4615,7 @@ async function saveClosingSnapshot(){
         fetchKBar(s.code, saveDate),
         previousTradingDate ? fetchKBar(s.code, previousTradingDate) : Promise.resolve([])
       ]);
-      enriched[idx]={ ...s, kbar_today:todayK, kbar_yesterday:yesterdayK };
+      enriched[idx]={ ...s, tripleSignal:s.tripleSignal??null, wkKDLabel:s.wkKDLabel??null, wkKDCrossDay:s.wkKDCrossDay??null, maCrossLabel:s.maCrossLabel??null, maPrepare:s.maPrepare??null, osc:s.osc??null, oscPrev:s.oscPrev??null, signalOscRising:s.signalOscRising??null, kbar_today:todayK, kbar_yesterday:yesterdayK };
       completed++;
       if(btn) btn.textContent=`⏳ 抓分K... ${completed}/${allStocks.length}`;
     }));
@@ -4643,10 +4652,13 @@ function exportAllHistoryCSV(){
   const dates = Object.keys(archive).sort();
   if(!dates.length){ alert('尚無歷史資料'); return; }
 
-  const rows = [['日期','股號','股名','收盤價','漲跌幅%','今日量(張)','量比','VCP型態','存檔時間']];
+  const rows = [['日期','股號','股名','收盤價','漲跌幅%','今日量(張)','量比','VCP型態','存檔時間','掃描時間','清單','強勢買進訊號','週KD','週KD Day','5/20MA Day','MA準備交叉','OSC','前一OSC','訊號OSC上揚']];
   dates.forEach(dateStr=>{
     const entry = archive[dateStr];
-    (entry.stocks||[]).forEach(s=>{
+    const items=Array.isArray(entry.passed)||Array.isArray(entry.filtered)
+      ? [...(entry.passed||[]).map(s=>({...s,archiveGroup:'通過'})),...(entry.filtered||[]).map(s=>({...s,archiveGroup:'未達門檻'}))]
+      : (entry.stocks||[]);
+    items.forEach(s=>{
       rows.push([
         dateStr,
         s.code,
@@ -4656,12 +4668,15 @@ function exportAllHistoryCSV(){
         s.todayVol,
         s.volRatio,
         s.vcpInfo ? s.vcpInfo.type : '',
-        entry.savedAt||''
+        entry.savedAt||'', entry.scanTime||'', s.archiveGroup||'',
+        s.tripleSignal===true?'是':s.tripleSignal===false?'否':'未知',
+        s.wkKDLabel??'', s.wkKDCrossDay??'', s.maCrossLabel??'',
+        s.maPrepare??'', s.osc??'', s.oscPrev??'', s.signalOscRising??''
       ]);
     });
   });
 
-  const csv = rows.map(r=>r.map(v=>`"${String(v||'').replace(/"/g,'""')}"`).join(',')).join('\n');
+  const csv = rows.map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n');
   const blob = new Blob(['\uFEFF'+csv], {type:'text/csv;charset=utf-8'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
