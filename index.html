@@ -4464,10 +4464,11 @@ function renderStrongStocksCard(){
 // ══════════════════════════════════════════════════
 const RESEARCH_ARCHIVE_KEY = 'research_archive_v1';
 
+let researchAutoStatus='';
 function autoSaveResearchScan(dateStr,scanTime,passed,filtered){
   const date=dateStr.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
   const all=[...passed,...filtered];
-  if(!all.length||all.some(s=>s.quoteDate!==date))return;
+  if(!all.length||all.some(s=>s.quoteDate!==date)){researchAutoStatus='本次未存：無樣本或行情日期不符';return;}
   try{
     const key='research_auto_v1';
     const map=JSON.parse(localStorage.getItem(key)||'{}');
@@ -4476,7 +4477,8 @@ function autoSaveResearchScan(dateStr,scanTime,passed,filtered){
     for(const s of passed)if(s.tripleSignal===true&&!hits[s.code])hits[s.code]={...s};
     map[date]={scanTime,savedAt:new Date().toISOString(),passed,filtered,hits,ruleVersion:'strong-buy-v1'};
     localStorage.setItem(key,JSON.stringify(map));
-  }catch(e){console.warn('Research auto-save failed',e);}
+    researchAutoStatus='本次自動保存成功';
+  }catch(e){researchAutoStatus='自動保存失敗，請下載備份並檢查瀏覽器空間';console.warn('Research auto-save failed',e);}
 }
 function getAutoResearchArchive(){
   try{return JSON.parse(localStorage.getItem('research_auto_v1')||'{}');}catch(e){return {};}
@@ -4785,7 +4787,7 @@ function renderCloseSaveBtn(){
     for(const s of Object.values(entry.hits||{}))hits.set(String(s.code),s);
     combined[date]={...old,scanTime:'',passed:[...hits.values()]};
   }
-  wraps.forEach(w=>{ w.innerHTML=html+'<div style="margin-top:8px;font-size:12px;color:var(--text2)">自動研究存檔：'+Object.keys(auto).length+' 天 <span onclick="downloadAutoResearch()" style="cursor:pointer;color:var(--wine)">📥 下載研究資料</span>　<span onclick="downloadAutoResearch(true)" style="cursor:pointer;color:var(--wine)">GZIP</span></div>'+renderStrongBuyHistory(combined); });
+  wraps.forEach(w=>{ w.innerHTML=html+'<div style="margin-top:8px;font-size:12px;color:var(--text2)">'+researchAutoStatus+'<br>自動研究存檔：'+Object.keys(auto).length+' 天（約 '+Math.ceil(JSON.stringify(auto).length*2/1024)+' KiB 字串容量估算） <span onclick="downloadAutoResearch()" style="cursor:pointer;color:var(--wine)">📥 下載研究資料</span>　<span onclick="downloadAutoResearch(true)" style="cursor:pointer;color:var(--wine)">GZIP</span></div>'+renderStrongBuyHistory(combined); });
 }
 
 function renderHotVolCard(el,noVcpStocks,filteredOutStocks,fetchTimeStr){
