@@ -935,7 +935,7 @@ function calcMA5MA20Prepare(sortedDayData){
   return false;
 }
 
-function calcWeeklyKDLabel(sortedDayData){
+function calcWeeklyKDLabel(sortedDayData, research=null){
   if(!sortedDayData||sortedDayData.length<30) return null;
   // 按自然週（週一為起點）切割，不用固定5根
   const weeklyOHLC=[];
@@ -970,6 +970,7 @@ function calcWeeklyKDLabel(sortedDayData){
   const cur=wkKD.hist[wkKD.hist.length-1];
   const prev=wkKD.hist[wkKD.hist.length-2];
 
+  if(research){research.k=cur.k;research.d=cur.d;research.prevK=prev.k;research.prevD=prev.d;}
   // 黃金交叉第一天：上週 K<D，本週 K>D
   if(prev.k<prev.d && cur.k>cur.d) return 'golden_cross';
 
@@ -4034,7 +4035,7 @@ async function loadHotVolStocks(forceRefresh){
         if(volRatio<1.5)continue;
 
         // 對符合爆量條件的股票，額外做VCP分析（用歷史資料+即時價格）
-        let vcpInfo=null;
+        let vcpInfo=null, researchPivot=null;
         try{
           const closes=sorted.map(r=>parseFloat(r.close)||0);
           const vols2=sorted.map(r=>parseInt(r.Trading_Volume||0)/1000);
@@ -4047,6 +4048,7 @@ async function loadHotVolStocks(forceRefresh){
             dates.push(todayDateStr);
           }
           const vcp=analyzeVCP(closes,vols2,stock.stock_id,dates);
+          researchPivot=vcp.breakoutTrack?.pivot??vcp.pivot??null;
           if(vcp.breakoutTrack && !vcp.breakoutTrack.broken){
             if(vcp.breakoutTrack.dayCount===1){
               vcpInfo={type:'broke'}; // 第一天，歸類為突破爆發
@@ -4097,7 +4099,8 @@ async function loadHotVolStocks(forceRefresh){
         const macdDisplayEntry=calcMACD(oscCloses,12,26,9);
         const macdOSCEntry=(macdRawEntry.histArr5||macdRawEntry.histArr||[]).slice(-3);
         const macdPositiveEntry=macdOSCEntry.length>=2&&macdOSCEntry[macdOSCEntry.length-1]>macdOSCEntry[0];
-        const wkKDLabelEntry=calcWeeklyKDLabel(sorted);
+        const researchKD={};
+        const wkKDLabelEntry=calcWeeklyKDLabel(sorted,researchKD);
         const tripleSignalEntry=(wkKDLabelEntry==='golden_cross')&&macdPositiveEntry&&(maPrepareEntry||maCrossLabelEntry===1);
 
         const entry={
@@ -4117,6 +4120,9 @@ async function loadHotVolStocks(forceRefresh){
           osc:macdDisplayEntry.hist,
           oscPrev:macdDisplayEntry.prev_hist,
           signalOscRising:macdPositiveEntry,
+          weeklyK:researchKD.k??null,weeklyD:researchKD.d??null,
+          weeklyPrevK:researchKD.prevK??null,weeklyPrevD:researchKD.prevD??null,
+          vcpPivot:researchPivot,
           researchRuleVersion:'strong-buy-v1',
           quoteDate:stock.date?String(stock.date).slice(0,10):null,
           observedAt:new Date().toISOString(),
@@ -4475,9 +4481,16 @@ function autoSaveResearchScan(dateStr,scanTime,passed,filtered){
 function getAutoResearchArchive(){
   try{return JSON.parse(localStorage.getItem('research_auto_v1')||'{}');}catch(e){return {};}
 }
-function downloadAutoResearch(){
+async function downloadResearchBlob(blob,name,compress=false){
+  if(compress&&typeof CompressionStream==='function'){
+    try{blob=await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob();name+='.gz';}
+    catch(e){console.warn('GZIP unavailable; downloading JSON',e);}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function downloadAutoResearch(compress=false){
   const blob=new Blob([JSON.stringify(getAutoResearchArchive())],{type:'application/json'});
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='stock_auto_research_'+getTodayStr()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  return downloadResearchBlob(blob,'stock_auto_research_'+getTodayStr()+'.json',compress);
 }
 function getResearchArchive(){
   try{ return JSON.parse(localStorage.getItem(RESEARCH_ARCHIVE_KEY)||'{}'); }
@@ -4772,7 +4785,7 @@ function renderCloseSaveBtn(){
     for(const s of Object.values(entry.hits||{}))hits.set(String(s.code),s);
     combined[date]={...old,scanTime:'',passed:[...hits.values()]};
   }
-  wraps.forEach(w=>{ w.innerHTML=html+'<div style="margin-top:8px;font-size:12px;color:var(--text2)">自動研究存檔：'+Object.keys(auto).length+' 天 <span onclick="downloadAutoResearch()" style="cursor:pointer;color:var(--wine)">📥 下載研究資料</span></div>'+renderStrongBuyHistory(combined); });
+  wraps.forEach(w=>{ w.innerHTML=html+'<div style="margin-top:8px;font-size:12px;color:var(--text2)">自動研究存檔：'+Object.keys(auto).length+' 天 <span onclick="downloadAutoResearch()" style="cursor:pointer;color:var(--wine)">📥 下載研究資料</span>　<span onclick="downloadAutoResearch(true)" style="cursor:pointer;color:var(--wine)">GZIP</span></div>'+renderStrongBuyHistory(combined); });
 }
 
 function renderHotVolCard(el,noVcpStocks,filteredOutStocks,fetchTimeStr){
