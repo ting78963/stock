@@ -4685,6 +4685,25 @@ function exportAllHistoryCSV(){
   URL.revokeObjectURL(a.href);
 }
 
+// 強勢買進歷史：只讀已存檔的原始訊號，不回推舊資料。
+function renderStrongBuyHistory(archive){
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const dates=Object.keys(archive).sort((a,b)=>b.localeCompare(a));
+  let unknownDays=0, count=0;
+  const groups=dates.map(date=>{
+    const entry=archive[date]||{};
+    const items=Array.isArray(entry.passed)?entry.passed:(entry.stocks||[]);
+    if(items.some(s=>s.tripleSignal!==true&&s.tripleSignal!==false)) unknownDays++;
+    const unique=new Map();
+    items.filter(s=>s.tripleSignal===true).forEach(s=>unique.set(String(s.code),s));
+    const hits=[...unique.values()];
+    if(!hits.length)return '';
+    count+=hits.length;
+    return '<div style="margin-top:10px"><div style="font-size:12px;font-weight:600;color:var(--text2);margin-bottom:5px">'+esc(date)+'　'+hits.length+' 檔'+(entry.scanTime?'　'+esc(entry.scanTime):'')+'</div>'+hits.map(s=>'<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:0.5px solid var(--border);font-size:13px;color:var(--text)"><span>'+esc(s.code)+' '+esc(s.name)+'</span><span style="color:var(--text2)">'+esc(s.price??'—')+' 元　'+esc(s.chgPct??'—')+'%</span></div>').join('')+'</div>';
+  }).join('');
+  return '<div style="margin-top:12px;background:var(--bg2);border:0.5px solid var(--border);border-radius:var(--rs);padding:12px 14px"><div style="font-size:13px;font-weight:600;color:#e67e22">🔥 強勢買進訊號歷史</div><div style="font-size:11px;color:var(--text3);margin-top:5px">依收盤存檔日期｜共 '+count+' 筆股票日紀錄'+(unknownDays?'｜'+unknownDays+' 天含未知訊號欄位':'')+'</div>'+(groups||'<div style="font-size:12px;color:var(--text3);padding:10px 0">尚無已存檔的強勢買進訊號</div>')+'<div style="font-size:11px;color:var(--text3);margin-top:8px">僅顯示已存檔通過清單的訊號；非全天首次出現時間。</div></div>';
+}
+
 // 渲染收盤存檔按鈕
 function renderCloseSaveBtn(){
   const wraps = document.querySelectorAll('#close-save-btn-wrap');
@@ -4713,7 +4732,7 @@ function renderCloseSaveBtn(){
         📥 匯出全部歷史 CSV
       </div>
     </div>`;
-  wraps.forEach(w=>{ w.innerHTML=html; });
+  wraps.forEach(w=>{ w.innerHTML=html+renderStrongBuyHistory(archive); });
 }
 
 function renderHotVolCard(el,noVcpStocks,filteredOutStocks,fetchTimeStr){
