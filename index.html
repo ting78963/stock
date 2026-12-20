@@ -3972,7 +3972,7 @@ async function loadHotVolStocks(forceRefresh){
   try{
     const today=new Date();
     const dateStr=`${today.getFullYear()}${String(today.getMonth()+1).padStart(2,'0')}${String(today.getDate()).padStart(2,'0')}`;
-    const cacheKey='hotvol_cache_v5';
+    const cacheKey='hotvol_cache_v6';
     const cached=JSON.parse(localStorage.getItem(cacheKey)||'null');
     if(!forceRefresh && cached&&cached.date===dateStr){
       renderHotVolCard(el,cached.noVcpStocks,cached.filteredOutStocks||[],cached.fetchTimeStr);
@@ -4026,8 +4026,13 @@ async function loadHotVolStocks(forceRefresh){
         if(progText) progText.textContent=`分析中... ${doneCount}/${totalCount}`;
         if(progBar) progBar.style.width=`${totalCount>0?Math.round(doneCount/totalCount*100):100}%`;
         if(!data||data.length<5)continue;
-        const sorted=[...data].sort((a,b)=>a.date.localeCompare(b.date));
-        const vols=sorted.map(r=>parseInt(r.Trading_Volume||0)/1000);
+        const quoteDay=String(stock.date||'').slice(0,10);
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(quoteDay)||quoteDay>dateStr.slice(0,4)+'-'+dateStr.slice(4,6)+'-'+dateStr.slice(6,8))continue;
+        const byDay=new Map();
+        for(const row of data){const d=String(row.date||'').slice(0,10);if(/^\d{4}-\d{2}-\d{2}$/.test(d)&&d<=quoteDay)byDay.set(d,{...row,date:d});}
+        const sorted=[...byDay.values()].sort((a,b)=>a.date.localeCompare(b.date));
+        const vols=sorted.filter(r=>r.date<quoteDay).map(r=>parseInt(r.Trading_Volume||0)/1000);
+        if(vols.length<5)continue;
         const last5=vols.slice(-5); // 近5個交易日均量（歷史資料不含今天）
         const avg5=last5.length>0?last5.reduce((a,b)=>a+b,0)/last5.length:0;
         const todayVolZhang=stock.total_volume||0; // 即時快照的total_volume本身就是「張」為單位，不需要再除以1000
@@ -4041,11 +4046,9 @@ async function loadHotVolStocks(forceRefresh){
           const vols2=sorted.map(r=>parseInt(r.Trading_Volume||0)/1000);
           const dates=sorted.map(r=>r.date);
           const todayDateStr=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
-          const snapshotIsToday = stock.date && stock.date.slice(0,10)===todayDateStr;
-          if(snapshotIsToday){
-            closes.push(stock.close); // 加入今天即時價格（只有快照真的是今天才注入）
-            vols2.push(todayVolZhang);
-            dates.push(todayDateStr);
+          if(Number(stock.close)>0){
+            if(dates[dates.length-1]===quoteDay){closes[closes.length-1]=Number(stock.close);vols2[vols2.length-1]=todayVolZhang;}
+            else {closes.push(Number(stock.close));vols2.push(todayVolZhang);dates.push(quoteDay);}
           }
           const vcp=analyzeVCP(closes,vols2,stock.stock_id,dates);
           researchPivot=vcp.breakoutTrack?.pivot??vcp.pivot??null;
@@ -4068,7 +4071,7 @@ async function loadHotVolStocks(forceRefresh){
         try{
           const todayDateStr=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
           const histCloses=sorted
-            .filter(r=>String(r.date||'').slice(0,10)<todayDateStr)
+            .filter(r=>String(r.date||'').slice(0,10)<quoteDay)
             .map(r=>parseFloat(r.close))
             .filter(v=>Number.isFinite(v)&&v>0);
           const rtPrice=parseFloat(stock.close);
@@ -4082,7 +4085,7 @@ async function loadHotVolStocks(forceRefresh){
             const key='today_cross_ma20_v1';
             let state=null;
             try{state=JSON.parse(localStorage.getItem(key)||'null');}catch(e){}
-            if(!state || state.date!==todayDateStr || !Array.isArray(state.codes)) state={date:todayDateStr,codes:[]};
+            if(!state || state.date!==quoteDay || !Array.isArray(state.codes)) state={date:quoteDay,codes:[]};
             if(crossedNow && !state.codes.includes(stock.stock_id)){
               state.codes.push(stock.stock_id);
               try{localStorage.setItem(key,JSON.stringify(state));}catch(e){}
@@ -4315,7 +4318,7 @@ function getDailySnapshotMap(){
 
 // 取得最近N個交易日的日期清單（由新到舊排序），只看「實際有記錄過」的日期，不管日曆
 function getRecentTradingDates(snapshotMap,n){
-  return Object.keys(snapshotMap).sort((a,b)=>b.localeCompare(a)).slice(0,n);
+  return Object.keys(snapshotMap).filter(d=>validResearchDay(d,'9999-12-31')).sort((a,b)=>b.localeCompare(a)).slice(0,n);
 }
 
 function updateMonthlyCount(stockList){
@@ -4328,7 +4331,11 @@ function updateMonthlyCount(stockList){
   const dateStr=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
   const map=getDailySnapshotMap();
   // 存今天完整快照（每支股票的完整資訊），同一天重複按會直接覆蓋成最新版本，不重複累加
-  map[dateStr]=stockList.map(s=>({code:s.code,name:s.name,price:s.price,chgPct:s.chgPct,todayVol:s.todayVol,volRatio:s.volRatio}));
+  const valid=stockList.filter(s=>validResearchDay(s.quoteDate,dateStr));
+  if(!valid.length)return;
+  const quoteDay=valid.map(s=>s.quoteDate).sort().pop();
+  if(!backupResearchDates())return;
+  map[quoteDay]=valid.filter(s=>s.quoteDate===quoteDay).map(s=>({code:s.code,name:s.name,price:s.price,chgPct:s.chgPct,todayVol:s.todayVol,volRatio:s.volRatio,quoteDate:s.quoteDate}));
   // 只保留最近20個交易日，超過的自動清除，避免無限累積
   const allDates=Object.keys(map).sort((a,b)=>b.localeCompare(a));
   const keepDates=new Set(allDates.slice(0,ROLLING_WINDOW_DAYS));
@@ -4390,7 +4397,7 @@ function buildSnapshotOscCloses(sorted,stock,today){
   const snapshotDate=normalizeDate(stock.date);
   const lastHistoryDate=sorted.length?normalizeDate(sorted[sorted.length-1].date):'';
   const snapshotPrice=Number(stock.close);
-  if(snapshotDate===localToday && Number.isFinite(snapshotPrice) && snapshotPrice>0){
+  if(/^\d{4}-\d{2}-\d{2}$/.test(snapshotDate) && snapshotDate<=localToday && Number.isFinite(snapshotPrice) && snapshotPrice>0){
     if(lastHistoryDate===snapshotDate) closes[closes.length-1]=snapshotPrice;
     else if(lastHistoryDate && lastHistoryDate<snapshotDate) closes.push(snapshotPrice);
   }
@@ -4465,19 +4472,39 @@ function renderStrongStocksCard(){
 const RESEARCH_ARCHIVE_KEY = 'research_archive_v1';
 
 let researchAutoStatus='';
+function validResearchDay(d,max){
+  if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>max)return false;
+  const t=new Date(d+'T00:00:00Z');
+  return Number.isFinite(t.getTime())&&t.toISOString().slice(0,10)===d&&t.getUTCDay()!==0&&t.getUTCDay()!==6;
+}
+function backupResearchDates(){
+  try{
+    const key='research_date_backup_v1';
+    if(!localStorage.getItem(key)){
+      const backup={};
+      for(const k of ['daily_snapshot_history_v1','research_auto_v1','research_archive_v1','hotvol_cache_v5'])backup[k]=localStorage.getItem(k);
+      localStorage.setItem(key,JSON.stringify(backup));
+    }
+    return true;
+  }catch(e){return false;}
+}
 function autoSaveResearchScan(dateStr,scanTime,passed,filtered){
   const date=dateStr.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
   const all=[...passed,...filtered];
-  if(!all.length||all.some(s=>s.quoteDate!==date)){researchAutoStatus='本次未存：無樣本或行情日期不符';return;}
+  const valid=all.filter(s=>validResearchDay(s.quoteDate,date));
+  if(!valid.length){researchAutoStatus='本次未存：無有效行情日期';return;}
   try{
+    if(!backupResearchDates())throw Error('backup failed');
     const key='research_auto_v1';
     const map=JSON.parse(localStorage.getItem(key)||'{}');
-    const prev=map[date]||{};
-    const hits={...(prev.hits||{})};
-    for(const s of passed)if(s.tripleSignal===true&&!hits[s.code])hits[s.code]={...s};
-    map[date]={scanTime,savedAt:new Date().toISOString(),passed,filtered,hits,ruleVersion:'strong-buy-v1'};
+    for(const day of new Set(valid.map(s=>s.quoteDate))){
+      const p=passed.filter(s=>s.quoteDate===day), f=filtered.filter(s=>s.quoteDate===day);
+      const hits={...(map[day]?.hits||{})};
+      for(const s of p)if(s.tripleSignal===true&&!hits[s.code])hits[s.code]={...s};
+      map[day]={scanTime,savedAt:new Date().toISOString(),passed:p,filtered:f,hits,ruleVersion:'strong-buy-v1'};
+    }
     localStorage.setItem(key,JSON.stringify(map));
-    researchAutoStatus='本次自動保存成功';
+    researchAutoStatus='本次自動保存成功（依行情日期；排除 '+(all.length-valid.length)+' 筆）';
   }catch(e){researchAutoStatus='自動保存失敗，請下載備份並檢查瀏覽器空間';console.warn('Research auto-save failed',e);}
 }
 function getAutoResearchArchive(){
